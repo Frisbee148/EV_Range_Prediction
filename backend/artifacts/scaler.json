@@ -1,0 +1,186 @@
+{
+  "ordered_features": [
+    "velocity_kmh",
+    "elevation_grade",
+    "road_curvature",
+    "ambient_temperature",
+    "acceleration_ms2",
+    "rolling_resistance_force",
+    "aero_drag_force",
+    "power_kw_prev",
+    "soc_prev",
+    "energy_rate_prev",
+    "trip_distance_norm",
+    "velocity_mean_window",
+    "accel_mean_window",
+    "power_mean_window",
+    "cumulative_energy_used",
+    "time_of_day_norm"
+  ],
+  "feature_count": 16,
+  "dataset_rows": 470807,
+  "scaling_strategy": "raw_with_clip_and_nan_fill",
+  "notes": "15_07_model.pth was evaluated in validate_pinn_with_sumo.ipynb with raw physical features using np.nan_to_num(nan=0.0) and clip([-1000, 1000]). No StandardScaler or MinMaxScaler was applied before input_projection. This scaler JSON stores exact bounds, means, stds, and nan/clip transforms for parity.",
+  "feature_stats": {
+    "velocity_kmh": {
+      "index": 0,
+      "min": 0.0,
+      "max": 100.152,
+      "mean": 18.426286193705703,
+      "std": 21.78702415982898,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "elevation_grade": {
+      "index": 1,
+      "min": 0.0,
+      "max": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "road_curvature": {
+      "index": 2,
+      "min": 0.0,
+      "max": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "ambient_temperature": {
+      "index": 3,
+      "min": 25.0,
+      "max": 25.0,
+      "mean": 25.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "acceleration_ms2": {
+      "index": 4,
+      "min": 0.0,
+      "max": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "rolling_resistance_force": {
+      "index": 5,
+      "min": 129.49200000000002,
+      "max": 129.49200000000002,
+      "mean": 129.49199999999996,
+      "std": 5.684341886080802e-14,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "aero_drag_force": {
+      "index": 6,
+      "min": 0.0,
+      "max": 327.186442219,
+      "mean": 26.558799997116118,
+      "std": 40.38647535929649,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "power_kw_prev": {
+      "index": 7,
+      "min": 0.0,
+      "max": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "soc_prev": {
+      "index": 8,
+      "min": 0.0,
+      "max": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "energy_rate_prev": {
+      "index": 9,
+      "min": 0.0,
+      "max": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "trip_distance_norm": {
+      "index": 10,
+      "min": 0.0,
+      "max": 1.0,
+      "mean": 0.18338344514835034,
+      "std": 0.1358302173112608,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "velocity_mean_window": {
+      "index": 11,
+      "min": 0.0,
+      "max": 26.52,
+      "mean": 4.880490317199705,
+      "std": 5.33854127367866,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "accel_mean_window": {
+      "index": 12,
+      "min": 0.0,
+      "max": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "power_mean_window": {
+      "index": 13,
+      "min": 0.0,
+      "max": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "cumulative_energy_used": {
+      "index": 14,
+      "min": 0.0,
+      "max": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    },
+    "time_of_day_norm": {
+      "index": 15,
+      "min": 0.0,
+      "max": 0.0416550925925925,
+      "mean": 0.02509277276491133,
+      "std": 0.012506659788635657,
+      "clip_min": -1000.0,
+      "clip_max": 1000.0,
+      "nan_fill": 0.0
+    }
+  }
+}

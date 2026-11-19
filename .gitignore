@@ -6,11 +6,20 @@ __pycache__/
 venv/
 env/
 
+# Node / Next.js
+node_modules/
+.next/
+.env.local
+
 # Models / binaries
 *.pkl
 *.onnx.data
 *.pth
 *.onnx
+
+# Allow backend artifacts needed by web app
+!backend/artifacts/
+!backend/artifacts/**
 
 # Secrets
 .kaggle/
@@ -38,6 +47,8 @@ data/raw/sumo_scaffold/
 # Archived reference CSVs / weights (too large; notebooks + XMLs stay tracked)
 archive/original_repo/Simulation/**/*.csv
 archive/original_repo/Simulation/output/
+simulation/output/
+Simulation/output/
 archive/original_repo/Scripts/*.pth
 archive/original_repo/Scripts/*.pkl
 archive/original_repo/Scripts/plots/
