@@ -28,20 +28,45 @@ def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> fl
     c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
     return R * c
 
+# In-memory elevation cache keyed by (round(lat, 4), round(lon, 4))
+_elevation_cache: Dict[Tuple[float, float], float] = {}
+
 async def fetch_elevations(points: List[Tuple[float, float]], chunk_size: int = 100) -> Tuple[List[float], bool]:
     """
-    Fetch elevations from Open-Meteo elevation API in batched chunks.
+    Fetch elevations from Open-Meteo elevation API in batched chunks with caching.
     Returns (elevations_list, success_flag).
     Falls back to zeros if API call fails or times out.
     """
-    lats = [p[0] for p in points]
-    lons = [p[1] for p in points]
-    elevations: List[float] = []
+    if not points:
+        return [], True
+
+    # Check cache first
+    cached_elevations: List[Optional[float]] = []
+    missing_indices: List[int] = []
+    missing_points: List[Tuple[float, float]] = []
+
+    for idx, (lat, lon) in enumerate(points):
+        key = (round(lat, 4), round(lon, 4))
+        if key in _elevation_cache:
+            cached_elevations.append(_elevation_cache[key])
+        else:
+            cached_elevations.append(None)
+            missing_indices.append(idx)
+            missing_points.append((lat, lon))
+
+    # If all points are in cache, return immediately
+    if not missing_points:
+        return [float(e) for e in cached_elevations if e is not None], True
+
+    # Fetch missing points
+    lats = [p[0] for p in missing_points]
+    lons = [p[1] for p in missing_points]
+    new_elevations: List[float] = []
 
     timeout_config = httpx.Timeout(2.0, connect=1.0)
     try:
         async with httpx.AsyncClient(timeout=timeout_config) as client:
-            for i in range(0, len(points), chunk_size):
+            for i in range(0, len(missing_points), chunk_size):
                 chunk_lats = lats[i:i + chunk_size]
                 chunk_lons = lons[i:i + chunk_size]
                 lat_str = ",".join(f"{lat:.5f}" for lat in chunk_lats)
@@ -55,15 +80,24 @@ async def fetch_elevations(points: List[Tuple[float, float]], chunk_size: int = 
                     if resp.status_code == 200:
                         data = resp.json()
                         chunk_elev = data.get("elevation", [])
-                        elevations.extend([float(e) if e is not None else 0.0 for e in chunk_elev])
+                        for elev_val in chunk_elev:
+                            new_elevations.append(float(elev_val) if elev_val is not None else 0.0)
                     else:
-                        return [0.0] * len(points), False
+                        # Fallback for missing points
+                        return [0.0 if e is None else e for e in cached_elevations], False
                 except Exception:
-                    # If network call fails/times out, immediately fall back for all points
-                    return [0.0] * len(points), False
-        return elevations, True
+                    # If network call fails/times out, immediately fall back
+                    return [0.0 if e is None else e for e in cached_elevations], False
+
+        # Save newly fetched elevations to cache and fill missing spots
+        for orig_idx, (lat, lon), elev in zip(missing_indices, missing_points, new_elevations):
+            key = (round(lat, 4), round(lon, 4))
+            _elevation_cache[key] = elev
+            cached_elevations[orig_idx] = elev
+
+        return [float(e) for e in cached_elevations if e is not None], True
     except Exception:
-        return [0.0] * len(points), False
+        return [0.0 if e is None else e for e in cached_elevations], False
 
 def smooth_array(arr: np.ndarray, window_size: int = 5) -> np.ndarray:
     """Apply rolling boxcar smoothing to reduce sensor/interpolation noise."""

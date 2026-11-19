@@ -9,10 +9,19 @@ export interface OSRMRoute {
   };
 }
 
+// In-memory cache for OSRM routes to avoid hammering the free API
+const routeCache = new Map<string, OSRMRoute>();
+
 export async function getRoute(
   start: [number, number],
   dest: [number, number]
 ): Promise<OSRMRoute> {
+  // Key based on rounded coordinates (~1-meter resolution)
+  const cacheKey = `${start[0].toFixed(5)},${start[1].toFixed(5)}->${dest[0].toFixed(5)},${dest[1].toFixed(5)}`;
+  if (routeCache.has(cacheKey)) {
+    return routeCache.get(cacheKey)!;
+  }
+
   // OSRM expects coordinates as lon,lat;lon,lat
   const coordsStr = `${start[1]},${start[0]};${dest[1]},${dest[0]}`;
   const url = `https://router.project-osrm.org/route/v1/driving/${coordsStr}?overview=full&geometries=geojson&annotations=duration,distance,speed`;
@@ -42,10 +51,13 @@ export async function getRoute(
     };
   }
 
-  return {
+  const result: OSRMRoute = {
     coordinates: latLonCoords,
     distance_m: route.distance,
     duration_s: route.duration,
     annotations,
   };
+
+  routeCache.set(cacheKey, result);
+  return result;
 }

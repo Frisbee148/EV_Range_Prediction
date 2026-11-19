@@ -1,8 +1,15 @@
 import os
+import sys
+from pathlib import Path
 import json
 import logging
 from contextlib import asynccontextmanager
 from typing import Dict, Any, List
+
+# Ensure backend directory is in sys.path so 'app' can be imported from any working directory
+_backend_dir = Path(__file__).resolve().parent.parent
+if str(_backend_dir) not in sys.path:
+    sys.path.insert(0, str(_backend_dir))
 
 import torch
 import numpy as np
@@ -36,10 +43,11 @@ async def lifespan(app: FastAPI):
     app_state["device"] = device
 
     # Load Model
-    if os.path.exists(MODEL_PATH):
-        logger.info(f"Loading checkpoint from: {MODEL_PATH}")
+    model_file = MODEL_PATH if os.path.exists(MODEL_PATH) else str(_backend_dir / "artifacts" / "15_07_model.pth")
+    if os.path.exists(model_file):
+        logger.info(f"Loading checkpoint from: {model_file}")
         model = EVRangePINN(input_size=16)
-        with open(MODEL_PATH, "rb") as f:
+        with open(model_file, "rb") as f:
             state_dict = torch.load(f, map_location=device, weights_only=True)
         model.load_state_dict(state_dict)
         model.eval()
@@ -48,16 +56,17 @@ async def lifespan(app: FastAPI):
         app_state["model"] = model
         logger.info("Model loaded successfully in eval mode.")
     else:
-        logger.warning(f"Checkpoint not found at: {MODEL_PATH}")
+        logger.warning(f"Checkpoint not found at: {model_file}")
 
     # Load Scaler metadata
-    if os.path.exists(SCALER_PATH):
-        logger.info(f"Loading scaler metadata from: {SCALER_PATH}")
-        with open(SCALER_PATH, "r", encoding="utf-8") as f:
+    scaler_file = SCALER_PATH if os.path.exists(SCALER_PATH) else str(_backend_dir / "artifacts" / "scaler.json")
+    if os.path.exists(scaler_file):
+        logger.info(f"Loading scaler metadata from: {scaler_file}")
+        with open(scaler_file, "r", encoding="utf-8") as f:
             app_state["scaler_meta"] = json.load(f)
         logger.info("Scaler metadata loaded successfully.")
     else:
-        logger.warning(f"Scaler metadata not found at: {SCALER_PATH}")
+        logger.warning(f"Scaler metadata not found at: {scaler_file}")
 
     yield
 
@@ -102,6 +111,13 @@ async def predict_route(req: PredictRequest):
             detail="Model is not loaded. Please ensure 15_07_model.pth is in backend/artifacts/."
         )
 
+    MAX_ROUTE_POINTS = 5000
+    if len(req.route_points) > MAX_ROUTE_POINTS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Route exceeds maximum allowed points ({MAX_ROUTE_POINTS}). Please simplify the route."
+        )
+
     warnings: List[str] = []
 
     # 1. Resample route to constant 1 Hz time grid
@@ -119,8 +135,8 @@ async def predict_route(req: PredictRequest):
         warnings.append(f"Route duration ({total_duration_s/60:.0f} min) exceeds 2 hours.")
     if np.max(speed_kmh) > 100.0:
         warnings.append(f"Maximum speed ({np.max(speed_kmh):.1f} km/h) exceeds training distribution maximum (100.15 km/h).")
-    if req.ambient_temperature < 0.0 or req.ambient_temperature > 40.0:
-        warnings.append(f"Ambient temperature ({req.ambient_temperature:.1f} °C) is outside typical EV optimal operating range (0 - 40 °C).")
+    if req.ambient_temperature < 15.0 or req.ambient_temperature > 45.0:
+        warnings.append(f"Ambient temperature ({req.ambient_temperature:.1f} °C) is outside training distribution (15.0 - 45.0 °C).")
 
     # 2. Fetch elevation profile from Open-Meteo
     # Sample every k points if route is very long to respect free API limits
@@ -186,7 +202,7 @@ async def predict_route(req: PredictRequest):
         if current_soc <= 0.0 and reachable:
             current_soc = 0.0
             reachable = False
-            warnings.append(f"Battery depleted to 0% at second {i} ({cum_dist_m[i]/1000.0:.1f} km). Destination unreachable.")
+            warnings.append(f"Insufficient battery charge: Battery depleted to 0% at second {i} ({cum_dist_m[i]/1000.0:.1f} km). Destination unreachable.")
 
     final_soc = max(round(float(current_soc), 2), 0.0)
 

@@ -1,6 +1,18 @@
 PYTHON := $(shell [ -x .venv/bin/python ] && echo .venv/bin/python || echo python3)
 
-.PHONY: test data physics train smoke-train eval
+.PHONY: test data physics train smoke-train eval dev backend frontend test-backend
+
+dev:
+	$(PYTHON) run_dev.py
+
+backend:
+	$(PYTHON) -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
+
+frontend:
+	cd frontend && npm run dev
+
+test-backend:
+	$(PYTHON) -m pytest backend/tests -v
 
 test:
 	$(PYTHON) -m pytest tests -q

@@ -1,0 +1,13 @@
+{
+  "name": "ev-range-prediction-workspace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "EV Range Prediction using Physics-Informed Neural Networks with Real-Traffic SUMO Simulation",
+  "scripts": {
+    "dev": "python run_dev.py",
+    "dev:frontend": "npm run dev --prefix frontend",
+    "dev:backend": "python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload",
+    "build:frontend": "npm run build --prefix frontend",
+    "test:backend": "pytest backend/tests -v"
+  }
+}

@@ -6,10 +6,16 @@ export interface GeocodeResult {
 }
 
 let lastRequestTime = 0;
+const geocodeCache = new Map<string, GeocodeResult[]>();
 
 export async function searchPlaces(query: string): Promise<GeocodeResult[]> {
   if (!query || query.trim().length < 2) {
     return [];
+  }
+
+  const normalizedQuery = query.trim().toLowerCase();
+  if (geocodeCache.has(normalizedQuery)) {
+    return geocodeCache.get(normalizedQuery)!;
   }
 
   // Rate limit: max 1 request per second to respect OSM Nominatim usage policy
@@ -36,10 +42,13 @@ export async function searchPlaces(query: string): Promise<GeocodeResult[]> {
   }
 
   const data = await res.json();
-  return data.map((item: any) => ({
+  const results = data.map((item: any) => ({
     place_id: item.place_id,
     display_name: item.display_name,
     lat: parseFloat(item.lat),
     lon: parseFloat(item.lon),
   }));
+
+  geocodeCache.set(normalizedQuery, results);
+  return results;
 }
