@@ -182,7 +182,8 @@ def build_16_features(
     speed_kmh: np.ndarray,
     elevations_m: np.ndarray,
     ambient_temp: float,
-    cum_dist_m: np.ndarray
+    cum_dist_m: np.ndarray,
+    vehicle: Optional[Any] = None
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
     Construct the exact 16 model features in order.
@@ -208,8 +209,16 @@ def build_16_features(
     grade_pct = np.clip(grade_pct, -20.0, 20.0)
 
     # Physics forces
-    rolling_force = 129.492 # constant matching SUMO dataset: 1320 * 9.81 * 0.01
-    aero_drag = 0.5 * AIR_DENSITY * C_D * FRONTAL_AREA * (v_ms ** 2)
+    if vehicle is not None:
+        mass = getattr(vehicle, 'mass_kg', MASS)
+        crr = getattr(vehicle, 'rolling_resistance', C_RR)
+        cd = getattr(vehicle, 'drag_coefficient', C_D)
+        fa = getattr(vehicle, 'frontal_area_m2', FRONTAL_AREA)
+        rolling_force = mass * GRAVITY * crr
+        aero_drag = 0.5 * AIR_DENSITY * cd * fa * (v_ms ** 2)
+    else:
+        rolling_force = 129.492 # constant matching SUMO dataset: 1320 * 9.81 * 0.01
+        aero_drag = 0.5 * AIR_DENSITY * C_D * FRONTAL_AREA * (v_ms ** 2)
 
     # Contextual features
     road_curvature = np.zeros(N)

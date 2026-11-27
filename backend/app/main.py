@@ -18,6 +18,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.schemas import PredictRequest, PredictResponse, StepArrays, HealthResponse, RoutePoint
 from app import features
+from app import vehicles
+from app.vehicles import VehiclePreset
 from app.model import EVRangePINN
 
 # Configure logging
@@ -99,10 +101,17 @@ def health_check():
         version="1.0.0"
     )
 
+@app.get("/vehicles", response_model=List[VehiclePreset])
+def get_vehicles():
+    """Return catalog of supported vehicle presets with full physical specifications."""
+    return vehicles.list_vehicles()
+
 @app.post("/predict", response_model=PredictResponse)
 async def predict_route(req: PredictRequest):
     """
     Predict EV range, SOC depletion, and power consumption for a given route.
+    Uses PhysicsLayer road-load dynamics and Coulomb counting as the primary ground truth,
+    with PINN neural network predictions provided as secondary comparison.
     """
     model: EVRangePINN = app_state.get("model")
     if model is None:
@@ -117,6 +126,9 @@ async def predict_route(req: PredictRequest):
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Route exceeds maximum allowed points ({MAX_ROUTE_POINTS}). Please simplify the route."
         )
+
+    # Resolve active vehicle preset
+    active_vehicle = vehicles.get_vehicle(req.vehicle_id)
 
     warnings: List[str] = []
 
@@ -139,15 +151,14 @@ async def predict_route(req: PredictRequest):
         warnings.append(f"Ambient temperature ({req.ambient_temperature:.1f} °C) is outside training distribution (15.0 - 45.0 °C).")
 
     # 2. Fetch elevation profile from Open-Meteo
-    # Sample every k points if route is very long to respect free API limits
     elevations, elev_ok = await features.fetch_elevations(resampled_coords, chunk_size=100)
     if not elev_ok:
         warnings.append("Elevation API temporarily unavailable. Fallen back to flat grade (0.0%).")
     elevations_arr = np.array(elevations)
 
-    # 3. Build 16-feature sequence
+    # 3. Build 16-feature sequence incorporating vehicle physical parameters
     X_16, accel_ms2, grade_pct = features.build_16_features(
-        time_s, speed_kmh, elevations_arr, req.ambient_temperature, cum_dist_m
+        time_s, speed_kmh, elevations_arr, req.ambient_temperature, cum_dist_m, vehicle=active_vehicle
     )
 
     if np.max(np.abs(grade_pct)) > 8.0:
@@ -156,7 +167,7 @@ async def predict_route(req: PredictRequest):
     # 4. Construct sequence windows (L = 15)
     windows = features.create_sliding_windows(X_16, window_size=15) # [N, 15, 16]
 
-    # 5. Run inference with PyTorch
+    # 5. Run inference with PyTorch PINN model (secondary comparison)
     batch_size = 512
     all_soc_pred, all_pwr_pred, all_rng_pred, all_attn = [], [], [], []
 
@@ -175,29 +186,29 @@ async def predict_route(req: PredictRequest):
     model_rng_pred = np.concatenate(all_rng_pred)
     attn_weights = np.concatenate(all_attn).tolist()
 
-    # 6. Physical Coulomb Counting & Power (User Decision 1)
-    # Calculate physical theoretical power incorporating grade, drag, acceleration, aux, and AC
+    # 6. Physical Road-Load Power & Coulomb Counting (Ground Truth)
     v_tensor = torch.tensor(speed_kmh, dtype=torch.float32)
     a_tensor = torch.tensor(accel_ms2, dtype=torch.float32)
     g_tensor = torch.tensor(grade_pct, dtype=torch.float32)
     t_tensor = torch.full_like(v_tensor, req.ambient_temperature)
 
     p_theo_tensor = model.physics_layer.calculate_theoretical_power(
-        v_tensor, a_tensor, g_tensor, t_tensor, ac_on=req.ac_on
+        v_tensor, a_tensor, g_tensor, t_tensor, ac_on=req.ac_on, vehicle=active_vehicle
     )
     power_kw_series = p_theo_tensor.numpy()
 
-    # Coulomb counting for battery SOC
+    # Coulomb counting from user-chosen initial SOC using active vehicle battery capacity
     soc_series = np.zeros(N)
     current_soc = req.initial_soc # %
     dt = 1.0 # 1 second time step
     reachable = True
+    battery_kwh = active_vehicle.battery_kwh
 
     for i in range(N):
         soc_series[i] = current_soc
-        # Delta SOC = (Power (kW) * dt (s) / (Capacity (kWh) * 3600)) * 100%
         p_step = power_kw_series[i]
-        delta_soc_pct = (p_step * dt / (features.BATTERY_CAPACITY_KWH * 3600.0)) * 100.0
+        # Delta SOC = (Power (kW) * dt (s) / (Capacity (kWh) * 3600)) * 100%
+        delta_soc_pct = (p_step * dt / (battery_kwh * 3600.0)) * 100.0
         current_soc -= delta_soc_pct
         if current_soc <= 0.0 and reachable:
             current_soc = 0.0
@@ -206,14 +217,34 @@ async def predict_route(req: PredictRequest):
 
     final_soc = max(round(float(current_soc), 2), 0.0)
 
-    # Cumulative energy consumed in kWh (positive motor power only, matching EV standard)
-    energy_kwh = float(np.sum(np.maximum(power_kw_series, 0.0)) * dt / 3600.0)
-    efficiency_wh_km = float((energy_kwh / max(total_dist_km, 1e-4)) * 1000.0)
+    # Net electrical energy consumed from battery (kWh)
+    net_energy_kwh = float(np.sum(power_kw_series) * dt / 3600.0)
+    # Clamp cumulative energy to non-negative for display if trip was net downhill
+    display_energy_kwh = max(net_energy_kwh, 0.0)
 
-    # Predicted EV range from start
-    # Based on remaining battery capacity and trip efficiency rate
-    eff_kwh_km = max(energy_kwh / max(total_dist_km, 1e-4), 0.12)
-    predicted_range_km = float(round((req.initial_soc / 100.0) * features.BATTERY_CAPACITY_KWH / eff_kwh_km, 1))
+    # Route average energy consumption rate (kWh/km and Wh/km)
+    if net_energy_kwh > 0.001 and total_dist_km > 0.01:
+        route_avg_kwh_per_km = net_energy_kwh / total_dist_km
+    else:
+        # Nominal vehicle consumption rate if route is negligible distance or net regen
+        nominal_wh_km = (active_vehicle.mass_kg / 1300.0) * 140.0
+        route_avg_kwh_per_km = nominal_wh_km / 1000.0
+
+    efficiency_wh_km = float(route_avg_kwh_per_km * 1000.0)
+
+    # Physical Range = remaining battery energy / route-average energy per km
+    # Remaining energy after the route (or from start if route didn't deplete to 0)
+    remaining_energy_kwh = max((final_soc / 100.0) * battery_kwh, 0.0)
+    physics_range_km = float(round(remaining_energy_kwh / max(route_avg_kwh_per_km, 0.05), 1))
+
+    # Secondary neural network range for comparison
+    model_range_km = float(round(float(np.mean(model_rng_pred)), 1)) if len(model_rng_pred) > 0 else None
+
+    # Vehicle calibration note
+    if not active_vehicle.is_trained_model:
+        vehicle_note = "Physics-scaled estimate; the neural network was trained on BMW i3 data."
+    else:
+        vehicle_note = "Calibrated directly against BMW i3 (42.2 kWh) SUMO simulation training data."
 
     step_arrays = StepArrays(
         distance_km=[round(float(d / 1000.0), 3) for d in cum_dist_m],
@@ -227,9 +258,16 @@ async def predict_route(req: PredictRequest):
 
     return PredictResponse(
         steps=step_arrays,
-        cumulative_energy_kwh=round(energy_kwh, 3),
+        cumulative_energy_kwh=round(display_energy_kwh, 3),
         total_distance_km=round(total_dist_km, 3),
-        predicted_range_km=predicted_range_km,
+        predicted_range_km=physics_range_km,
+        physics_range_km=physics_range_km,
+        model_range_km=model_range_km,
+        primary_source="physics_coulomb_counting",
+        vehicle_id=active_vehicle.id,
+        vehicle_name=active_vehicle.name,
+        vehicle_battery_kwh=active_vehicle.battery_kwh,
+        vehicle_note=vehicle_note,
         final_soc=final_soc,
         efficiency_wh_km=round(efficiency_wh_km, 1),
         attention_weights=[round(float(w), 4) for w in attn_weights],

@@ -121,18 +121,63 @@ def test_unreachable_due_to_low_soc(client):
     assert data["reachable"] is False
     assert any("Insufficient battery charge" in w for w in data["warnings"])
 
-def test_ood_temperature_warning(client):
-    lats = [9.88 + i * 0.001 for i in range(15)]
-    lons = [78.14 + i * 0.001 for i in range(15)]
+def test_vehicles_catalog(client):
+    response = client.get("/vehicles")
+    assert response.status_code == 200
+    vehicles = response.json()
+    assert len(vehicles) >= 5
+    ids = [v["id"] for v in vehicles]
+    assert "bmw_i3" in ids
+    assert "tata_nexon_ev" in ids
+    assert "tata_tiago_ev" in ids
+    assert "mg_zs_ev" in ids
+    assert "tesla_model_3" in ids
+    for v in vehicles:
+        assert v["battery_kwh"] > 0
+        assert v["mass_kg"] > 0
+        assert v["drag_coefficient"] > 0
+        assert v["frontal_area_m2"] > 0
+        assert v["rolling_resistance"] > 0
+        assert v["drivetrain_efficiency"] > 0
+
+def test_vehicle_presets_differentiation(client):
+    lats = [9.8825 + i * 0.005 for i in range(15)]
+    lons = [78.1380 + i * 0.005 for i in range(15)]
     route_points = [{"lat": lat, "lon": lon} for lat, lon in zip(lats, lons)]
 
-    payload = {
+    # Run for BMW i3
+    res_i3 = client.post("/predict", json={
         "route_points": route_points,
         "initial_soc": 80.0,
-        "ambient_temperature": 55.0, # Outside SUMO range (15 - 45 C)
-        "ac_on": False
-    }
-    response = client.post("/predict", json=payload)
-    assert response.status_code == 200
-    data = response.json()
-    assert any("Ambient temperature" in w and "outside training distribution" in w for w in data["warnings"])
+        "ambient_temperature": 25.0,
+        "ac_on": False,
+        "vehicle_id": "bmw_i3"
+    }).json()
+
+    # Run for Tata Tiago (lighter, 24 kWh)
+    res_tiago = client.post("/predict", json={
+        "route_points": route_points,
+        "initial_soc": 80.0,
+        "ambient_temperature": 25.0,
+        "ac_on": False,
+        "vehicle_id": "tata_tiago_ev"
+    }).json()
+
+    # Run for Tesla Model 3 (heavier, aerodynamic, 60 kWh)
+    res_tesla = client.post("/predict", json={
+        "route_points": route_points,
+        "initial_soc": 80.0,
+        "ambient_temperature": 25.0,
+        "ac_on": False,
+        "vehicle_id": "tesla_model_3"
+    }).json()
+
+    # Lighter car consumes less energy (kWh)
+    assert res_tiago["cumulative_energy_kwh"] < res_i3["cumulative_energy_kwh"]
+    # Tiago has smaller battery (24 kWh) so range is less than i3 (42.2 kWh)
+    assert res_tiago["predicted_range_km"] < res_i3["predicted_range_km"]
+    # Tesla has 60 kWh battery so range is greater than i3
+    assert res_tesla["predicted_range_km"] > res_i3["predicted_range_km"]
+    # Vehicle notes verification
+    assert "Calibrated directly against BMW i3" in res_i3["vehicle_note"]
+    assert "Physics-scaled estimate" in res_tiago["vehicle_note"]

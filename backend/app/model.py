@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from typing import Dict, Tuple, Optional
+from typing import Dict, Tuple, Optional, Any
 
 class PhysicsLayer(nn.Module):
     """
@@ -25,13 +25,27 @@ class PhysicsLayer(nn.Module):
         self.register_buffer('min_energy_per_km', torch.tensor(0.15))        # kWh/km
         self.register_buffer('max_energy_per_km', torch.tensor(0.50))        # kWh/km
 
-    def calculate_driving_forces(self, velocity_kmh: torch.Tensor, acceleration_ms2: torch.Tensor, elevation_grade: torch.Tensor) -> Dict[str, torch.Tensor]:
-        velocity_ms = torch.clamp(velocity_kmh / 3.6, min=0.01)
-        drag_force = 0.5 * self.air_density * self.drag_coeff * self.frontal_area * (velocity_ms ** 2)
-        rolling_force = self.rolling_resistance * self.vehicle_mass * self.gravity
+    def calculate_driving_forces(
+        self,
+        velocity_kmh: torch.Tensor,
+        acceleration_ms2: torch.Tensor,
+        elevation_grade: torch.Tensor,
+        mass: Optional[float] = None,
+        drag_coeff: Optional[float] = None,
+        frontal_area: Optional[float] = None,
+        rolling_resistance: Optional[float] = None
+    ) -> Dict[str, torch.Tensor]:
+        m = mass if mass is not None else float(self.vehicle_mass.item())
+        cd = drag_coeff if drag_coeff is not None else float(self.drag_coeff.item())
+        fa = frontal_area if frontal_area is not None else float(self.frontal_area.item())
+        crr = rolling_resistance if rolling_resistance is not None else float(self.rolling_resistance.item())
+
+        velocity_ms = torch.clamp(velocity_kmh / 3.6, min=0.0)
+        drag_force = 0.5 * float(self.air_density.item()) * cd * fa * (velocity_ms ** 2)
+        rolling_force = crr * m * float(self.gravity.item()) * torch.where(velocity_ms > 0.05, 1.0, 0.0)
         grade_rad = torch.atan(torch.clamp(elevation_grade / 100.0, min=-0.3, max=0.3))
-        gravity_force = self.vehicle_mass * self.gravity * torch.sin(grade_rad)
-        accel_force = self.vehicle_mass * torch.clamp(acceleration_ms2, min=-5.0, max=5.0)
+        gravity_force = m * float(self.gravity.item()) * torch.sin(grade_rad)
+        accel_force = m * torch.clamp(acceleration_ms2, min=-6.0, max=5.0)
 
         total_force = drag_force + rolling_force + gravity_force + accel_force
         return {
@@ -43,21 +57,43 @@ class PhysicsLayer(nn.Module):
             'velocity_ms': velocity_ms
         }
 
-    def calculate_theoretical_power(self, velocity_kmh: torch.Tensor, acceleration_ms2: torch.Tensor, elevation_grade: torch.Tensor, ambient_temp: torch.Tensor, ac_on: bool = False) -> torch.Tensor:
-        forces = self.calculate_driving_forces(velocity_kmh, acceleration_ms2, elevation_grade)
+    def calculate_theoretical_power(
+        self,
+        velocity_kmh: torch.Tensor,
+        acceleration_ms2: torch.Tensor,
+        elevation_grade: torch.Tensor,
+        ambient_temp: torch.Tensor,
+        ac_on: bool = False,
+        vehicle: Optional[Any] = None
+    ) -> torch.Tensor:
+        mass = getattr(vehicle, 'mass_kg', None)
+        drag_coeff = getattr(vehicle, 'drag_coefficient', None)
+        frontal_area = getattr(vehicle, 'frontal_area_m2', None)
+        rolling_resistance = getattr(vehicle, 'rolling_resistance', None)
+        drivetrain_efficiency = getattr(vehicle, 'drivetrain_efficiency', float(self.drivetrain_efficiency.item()))
+        regen_efficiency = getattr(vehicle, 'regen_efficiency', float(self.regen_efficiency.item()))
+        aux_power = getattr(vehicle, 'aux_power_kw', float(self.aux_power.item()))
+
+        forces = self.calculate_driving_forces(
+            velocity_kmh, acceleration_ms2, elevation_grade,
+            mass=mass, drag_coeff=drag_coeff, frontal_area=frontal_area, rolling_resistance=rolling_resistance
+        )
         wheel_power = forces['total_force'] * forces['velocity_ms'] / 1000.0  # kW
 
-        temp_factor = 1.0 - self.temp_coeff * torch.abs(ambient_temp - self.temp_ref)
-        adjusted_efficiency = self.drivetrain_efficiency * torch.clamp(temp_factor, min=0.7, max=1.0)
+        temp_factor = 1.0 - float(self.temp_coeff.item()) * torch.abs(ambient_temp - float(self.temp_ref.item()))
+        adjusted_efficiency = drivetrain_efficiency * torch.clamp(temp_factor, min=0.70, max=1.0)
 
         motor_power = torch.where(
             wheel_power >= 0,
             wheel_power / adjusted_efficiency,
-            wheel_power * self.regen_efficiency
+            wheel_power * regen_efficiency
         )
-        aux = self.aux_power + (1.5 if ac_on else 0.0)
+        # Cap regenerative braking to physically realistic limits (-60 kW)
+        motor_power = torch.clamp(motor_power, min=-60.0, max=150.0)
+
+        aux = aux_power + (1.5 if ac_on else 0.0)
         total_power = motor_power + aux
-        return torch.clamp(total_power, min=-50.0, max=100.0)
+        return total_power
 
     def forward(self, predictions: Dict[str, torch.Tensor], inputs: torch.Tensor) -> Dict[str, torch.Tensor]:
         velocity = torch.clamp(inputs[:, -1, 0], min=0.1)

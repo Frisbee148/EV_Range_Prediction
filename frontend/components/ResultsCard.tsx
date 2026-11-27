@@ -72,15 +72,20 @@ export default function ResultsCard({ result, loading, error }: ResultsCardProps
           <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase">
             Prediction Results
           </span>
-          {result.reachable ? (
-            <Badge variant="success" className="gap-1 font-medium">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Reachable
+          <div className="flex items-center gap-1.5">
+            <Badge variant="outline" className="text-[10px] text-slate-600 bg-white">
+              {result.vehicle_name}
             </Badge>
-          ) : (
-            <Badge variant="destructive" className="gap-1 font-medium">
-              <AlertTriangle className="h-3.5 w-3.5" /> Insufficient Charge
-            </Badge>
-          )}
+            {result.reachable ? (
+              <Badge variant="success" className="gap-1 font-medium text-xs">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Reachable
+              </Badge>
+            ) : (
+              <Badge variant="destructive" className="gap-1 font-medium text-xs">
+                <AlertTriangle className="h-3.5 w-3.5" /> Insufficient Charge
+              </Badge>
+            )}
+          </div>
         </div>
 
         {/* Main Hero Number: Predicted Remaining Range */}
@@ -89,13 +94,24 @@ export default function ResultsCard({ result, loading, error }: ResultsCardProps
             {result.predicted_range_km}
             <span className="text-base font-semibold text-emerald-600">km</span>
           </div>
-          <p className="text-xs text-slate-500">
-            Estimated Max Remaining Range from Start
+          <p className="text-xs text-slate-500 flex items-center justify-between mt-0.5">
+            <span>Estimated Remaining Range</span>
+            <span className="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-medium">
+              Source: Physics-Informed Dynamics
+            </span>
           </p>
         </div>
       </CardHeader>
 
       <CardContent className="p-4 space-y-4">
+        {/* Vehicle Note */}
+        {result.vehicle_note && (
+          <div className="text-[11px] text-slate-600 bg-slate-100/80 p-2 rounded-md border border-slate-200 leading-snug">
+            <span className="font-semibold text-slate-700">Vehicle Calibration: </span>
+            {result.vehicle_note}
+          </div>
+        )}
+
         {/* Metric Grid */}
         <div className="grid grid-cols-2 gap-2 text-left">
           <div className="p-2.5 rounded-lg border border-slate-100 bg-slate-50">
@@ -147,6 +163,17 @@ export default function ResultsCard({ result, loading, error }: ResultsCardProps
           </div>
           <SOCChart steps={result.steps} />
         </div>
+
+        {/* Secondary Neural Head Reference */}
+        {result.model_range_km !== undefined && result.model_range_km !== null && (
+          <div className="flex justify-between items-center text-[11px] text-slate-500 pt-1.5 border-t border-slate-100">
+            <span className="flex items-center gap-1">
+              <Info className="h-3 w-3 text-slate-400" />
+              PINN Neural Head Raw Output:
+            </span>
+            <span className="font-mono font-semibold text-slate-700">{result.model_range_km} km</span>
+          </div>
+        )}
 
         {/* Operational Warnings */}
         {result.warnings && result.warnings.length > 0 && (

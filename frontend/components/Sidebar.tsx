@@ -9,7 +9,9 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { searchPlaces, GeocodeResult } from "@/lib/nominatim";
 import { getAmbientTemperature } from "@/lib/weather";
-import { MapPin, Navigation, Thermometer, Wind, Zap, RotateCcw } from "lucide-react";
+import { snapToRoad } from "@/lib/osrm";
+import { VehiclePreset } from "@/lib/api";
+import { MapPin, Navigation, Thermometer, Wind, Zap, RotateCcw, Car } from "lucide-react";
 
 interface SidebarProps {
   start: [number, number] | null;
@@ -23,10 +25,14 @@ interface SidebarProps {
   setTemperature: (val: number) => void;
   acOn: boolean;
   setAcOn: (val: boolean) => void;
+  vehicles: VehiclePreset[];
+  selectedVehicleId: string;
+  onSelectVehicle: (id: string) => void;
   onPredict: () => void;
   loading: boolean;
   canPredict: boolean;
   onLoadSumoPreset: () => void;
+  onPointError?: (msg: string | null) => void;
 }
 
 export default function Sidebar({
@@ -41,10 +47,14 @@ export default function Sidebar({
   setTemperature,
   acOn,
   setAcOn,
+  vehicles,
+  selectedVehicleId,
+  onSelectVehicle,
   onPredict,
   loading,
   canPredict,
   onLoadSumoPreset,
+  onPointError,
 }: SidebarProps) {
   const [startQuery, setStartQuery] = useState("");
   const [destQuery, setDestQuery] = useState("");
@@ -104,6 +114,8 @@ export default function Sidebar({
     }
   }, [start, setTemperature]);
 
+  const currentVehicle = vehicles.find((v) => v.id === selectedVehicleId) || vehicles[0];
+
   return (
     <div className="flex flex-col space-y-4">
       {/* Route Selection Card */}
@@ -154,8 +166,14 @@ export default function Sidebar({
                 {startSuggestions.map((item) => (
                   <li
                     key={item.place_id}
-                    onClick={() => {
-                      onSetStart([item.lat, item.lon], item.display_name);
+                    onClick={async () => {
+                      const snap = await snapToRoad(item.lat, item.lon, 120.0);
+                      if (!snap.is_valid_road) {
+                        if (onPointError) onPointError(snap.error || "Please select a point on or near a road (not water or open land).");
+                        return;
+                      }
+                      if (onPointError) onPointError(null);
+                      onSetStart(snap.snapped, item.display_name);
                       setStartQuery(item.display_name.split(",")[0]);
                       setStartSuggestions([]);
                     }}
@@ -197,8 +215,14 @@ export default function Sidebar({
                 {destSuggestions.map((item) => (
                   <li
                     key={item.place_id}
-                    onClick={() => {
-                      onSetDest([item.lat, item.lon], item.display_name);
+                    onClick={async () => {
+                      const snap = await snapToRoad(item.lat, item.lon, 120.0);
+                      if (!snap.is_valid_road) {
+                        if (onPointError) onPointError(snap.error || "Please select a point on or near a road (not water or open land).");
+                        return;
+                      }
+                      if (onPointError) onPointError(null);
+                      onSetDest(snap.snapped, item.display_name);
                       setDestQuery(item.display_name.split(",")[0]);
                       setDestSuggestions([]);
                     }}
@@ -233,12 +257,41 @@ export default function Sidebar({
           <CardTitle className="text-sm font-bold flex items-center justify-between text-slate-800">
             <span>EV & Climate Parameters</span>
             <Badge variant="outline" className="text-[10px] font-normal">
-              BMW i3 (42.2 kWh)
+              {currentVehicle ? `${currentVehicle.battery_kwh} kWh` : "42.2 kWh"}
             </Badge>
           </CardTitle>
         </CardHeader>
 
         <CardContent className="p-4 space-y-4">
+          {/* Vehicle Model Selector */}
+          <div>
+            <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">
+              <span className="flex items-center gap-1.5">
+                <Car className="h-3.5 w-3.5 text-indigo-600" />
+                Vehicle Model
+              </span>
+              <span className="text-[10px] font-mono text-slate-500">
+                {currentVehicle ? `${currentVehicle.mass_kg} kg • ${currentVehicle.battery_kwh} kWh` : ""}
+              </span>
+            </div>
+            <select
+              value={selectedVehicleId}
+              onChange={(e) => onSelectVehicle(e.target.value)}
+              className="w-full text-xs rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800 shadow-sm focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            >
+              {vehicles.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+            {currentVehicle && !currentVehicle.is_trained_model && (
+              <p className="text-[10px] text-amber-700 bg-amber-50 rounded p-1.5 mt-1.5 border border-amber-200">
+                ⚠️ Physics-scaled estimate; the neural network was trained on BMW i3 data.
+              </p>
+            )}
+          </div>
+
           {/* Initial SOC Slider */}
           <div>
             <div className="flex items-center justify-between text-xs font-semibold text-slate-700 mb-1.5">

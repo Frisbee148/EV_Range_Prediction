@@ -4,10 +4,10 @@ import React, { useState, useEffect, useCallback } from "react";
 import Sidebar from "@/components/Sidebar";
 import ResultsCard from "@/components/ResultsCard";
 import Map from "@/components/Map";
-import { getRoute, OSRMRoute } from "@/lib/osrm";
-import { predictRoute, checkHealth, PredictResponse } from "@/lib/api";
+import { getRoute, OSRMRoute, snapToRoad } from "@/lib/osrm";
+import { predictRoute, checkHealth, getVehicles, PredictResponse, VehiclePreset } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
-import { BatteryCharging, Server, Info, AlertTriangle, CheckCircle } from "lucide-react";
+import { BatteryCharging, Server, Info, AlertTriangle, CheckCircle, AlertCircle, X } from "lucide-react";
 
 export default function Home() {
   // State for points and route
@@ -16,6 +16,11 @@ export default function Home() {
   const [routeData, setRouteData] = useState<OSRMRoute | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
+  const [pointError, setPointError] = useState<string | null>(null);
+
+  // State for vehicle presets
+  const [vehicles, setVehicles] = useState<VehiclePreset[]>([]);
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string>("bmw_i3");
 
   // State for simulation inputs
   const [initialSOC, setInitialSOC] = useState<number>(85);
@@ -30,7 +35,7 @@ export default function Home() {
   // Backend health state
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
 
-  // Check backend health periodically or at mount
+  // Check backend health and load vehicle catalog
   useEffect(() => {
     checkHealth()
       .then((res) => {
@@ -38,6 +43,17 @@ export default function Home() {
       })
       .catch(() => {
         setBackendOnline(false);
+      });
+
+    getVehicles()
+      .then((catalog) => {
+        setVehicles(catalog);
+        if (catalog.length > 0) {
+          setSelectedVehicleId(catalog[0].id);
+        }
+      })
+      .catch((err) => {
+        console.warn("Using default vehicle catalog due to API error", err);
       });
   }, []);
 
@@ -52,6 +68,8 @@ export default function Home() {
     } catch (err: any) {
       setRouteError(err.message || "Failed to calculate driving route via OSRM.");
       setRouteData(null);
+      // Clear destination if route is unreachable or unreasonable (>60 km) per Problem C
+      setDest(null);
     } finally {
       setRouteLoading(false);
     }
@@ -65,15 +83,29 @@ export default function Home() {
     }
   }, [start, dest, fetchRoute]);
 
-  // Handle Map click to set pins
-  const handleSelectPoint = (lat: number, lon: number) => {
-    if (!start) {
-      setStart([lat, lon]);
-    } else if (!dest) {
-      setDest([lat, lon]);
-    } else {
-      // If both already set, update destination to the new point
-      setDest([lat, lon]);
+  // Handle Map click to set pins with nearest road snapping (< 120m)
+  const handleSelectPoint = async (lat: number, lon: number) => {
+    setPointError(null);
+    try {
+      // Snap to road and check 120m threshold
+      const snap = await snapToRoad(lat, lon, 120.0);
+      if (!snap.is_valid_road) {
+        setPointError(snap.error || "Please select a point on or near a road (not water or open land).");
+        return;
+      }
+
+      // Valid road point: place marker at snapped coordinates
+      const snappedCoord = snap.snapped;
+      if (!start) {
+        setStart(snappedCoord);
+      } else if (!dest) {
+        setDest(snappedCoord);
+      } else {
+        // If both already set, update destination to the new snapped point
+        setDest(snappedCoord);
+      }
+    } catch (err: any) {
+      setPointError(err.message || "Failed to verify road location.");
     }
   };
 
@@ -83,6 +115,7 @@ export default function Home() {
     setDest(null);
     setRouteData(null);
     setRouteError(null);
+    setPointError(null);
     setPredictResult(null);
     setPredictError(null);
   };
@@ -91,6 +124,7 @@ export default function Home() {
   const handleLoadSumoPreset = () => {
     const sumoStart: [number, number] = [9.8825, 78.138];
     const sumoDest: [number, number] = [9.892, 78.146];
+    setPointError(null);
     setStart(sumoStart);
     setDest(sumoDest);
   };
@@ -112,6 +146,7 @@ export default function Home() {
         initial_soc: initialSOC,
         ambient_temperature: temperature,
         ac_on: acOn,
+        vehicle_id: selectedVehicleId,
         annotations: routeData.annotations,
       });
 
@@ -138,7 +173,7 @@ export default function Home() {
               EV Range & Energy Predictor
             </h1>
             <p className="text-[11px] text-slate-500 font-medium">
-              Physics-Informed Neural Network (PINN) • BMW i3 (42.2 kWh)
+              Physics-Informed Neural Network (PINN) • {vehicles.find(v => v.id === selectedVehicleId)?.name || "BMW i3"}
             </p>
           </div>
         </div>
@@ -176,9 +211,27 @@ export default function Home() {
           )}
 
           {routeError && (
-            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
-              <span>{routeError}</span>
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                <span>{routeError}</span>
+              </div>
+              <button onClick={() => setRouteError(null)} className="text-amber-500 hover:text-amber-700 ml-2">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Off-Road / Water Rejection Toast Banner */}
+          {pointError && (
+            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center justify-between shadow-sm animate-shake">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                <span className="font-medium">{pointError}</span>
+              </div>
+              <button onClick={() => setPointError(null)} className="text-rose-400 hover:text-rose-700 ml-2">
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
 
@@ -195,10 +248,14 @@ export default function Home() {
             setTemperature={setTemperature}
             acOn={acOn}
             setAcOn={setAcOn}
+            vehicles={vehicles}
+            selectedVehicleId={selectedVehicleId}
+            onSelectVehicle={setSelectedVehicleId}
             onPredict={handlePredict}
             loading={predictLoading || routeLoading}
             canPredict={!!routeData && !routeLoading}
             onLoadSumoPreset={handleLoadSumoPreset}
+            onPointError={setPointError}
           />
 
           {/* Prediction Results & Chart */}
