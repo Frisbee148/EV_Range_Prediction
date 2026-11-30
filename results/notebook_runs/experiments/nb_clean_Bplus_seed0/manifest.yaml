@@ -1,0 +1,74 @@
+run_id: nb_clean_Bplus_seed0
+git_commit: 50c6ebe
+timestamp: '2026-11-30T01:11:52.059336+00:00'
+seeds:
+  python: 0
+  numpy: 0
+  torch: 0
+  cuda: -1
+hashes:
+  vehicle_config: missing
+  simulation_config: missing
+  split_file: missing
+degradation:
+  ablation_fraction: 1.0
+  soc_label_interval_k: 1
+  noise_enabled: false
+  noise_seed: 42
+hyperparameters:
+  model_id: B
+  T_seq: 60
+  stride: 5
+  batch_size: 256
+  learning_rate: 0.001
+  optimiser: Adam
+  scheduler: ReduceLROnPlateau
+  epochs_configured: 5
+  epochs_run: 5
+  early_stopping_epoch: 3
+  patience: 3
+  hidden_dim: 128
+  num_layers: 2
+  dropout: 0.1
+  use_attention: false
+physics_loss:
+  lambda_max: 0.01
+  warmup_epochs: 2
+  components_enabled:
+  - L2_consist
+  - L3_bounds
+  - L4_range_c
+  c_r: 0.2
+  head_weights_L0:
+    w_soc: 70.30016972825709
+    w_pow: 4.072771508123872e-09
+    w_rng: 2.98992528898679e-11
+artifacts:
+  checkpoint_path: models/checkpoints/nb_clean_Bplus_seed0.pt
+  scaler_path: models/scalers/nb_clean_Bplus_seed0_scalers.pkl
+val_metrics:
+  range_mae_km: 164.99180603027344
+  range_rmse_km: 351.62005615234375
+  range_mape_pct: 54.11677551269531
+  soc_mae_pp: 10.733182907104492
+  soc_rmse_pp: 12.402078628540039
+  power_mae_kw: 2.690521001815796
+  power_rmse_kw: 5.447805404663086
+  residual_rms: 0.0009816625388339162
+  soc_bound_viol_pct: 0.0
+  soc_mono_viol_pct: 41.62044955856183
+  range_neg_viol_pct: 0.0
+test_metrics:
+  range_mae_km: 133.51499938964844
+  range_rmse_km: 302.70928955078125
+  range_mape_pct: 200.3255157470703
+  soc_mae_pp: 11.257527351379395
+  soc_rmse_pp: 12.979007720947266
+  power_mae_kw: 2.9724323749542236
+  power_rmse_kw: 6.427258491516113
+  residual_rms: 0.0010654580546543002
+  soc_bound_viol_pct: 0.0
+  soc_mono_viol_pct: 45.199035919763645
+  range_neg_viol_pct: 0.0
+wall_clock_s: 193.96508562800045
+device: cpu

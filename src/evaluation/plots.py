@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 import matplotlib
 
-matplotlib.use("Agg")
+# Only force the non-interactive Agg backend in headless scripts/CI;
+# preserve Jupyter/Colab inline backends when running interactively.
+_active_backend = str(matplotlib.rcParams.get("backend", "")).lower()
+_env_backend = os.environ.get("MPLBACKEND", "").lower()
+if "inline" not in _active_backend and "inline" not in _env_backend:
+    matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
